@@ -31,6 +31,9 @@ ADD_MOSDNS=true        # luci-app-mosdns（本体只用 feeds 的 mosdns）
 ADD_LUCKY=true         # luci-app-lucky（DDNS + socat）
 ADD_TAILSCALE=true     # luci-app-tailscale（本体只用 feeds 的 tailscale）
 ADD_OPENLIST=true      # luci-app-openlist2（alist/openlist 挂载）
+ADD_FASTNET=true       # fastnet + luci-app-fastnet（kiddin9/op-packages，预编译 arm64 运行时）
+ADD_7DOLLAR=true       # luci-theme-7dollar（Makefile 在仓库根目录）
+ADD_VANTAGE=true       # luci-theme-vantage（Makefile 在子目录，默认主题由 diy-part2.sh 设置）
 ADD_SMARTDNS=true      # luci-app-smartdns（本体只用 feeds 的 smartdns）
 ADD_EASYTIER=true      # luci-app-easytier（另需 kmod-tun + easytier 本体，Rust 编译较慢）
 ADD_POWEROFF=true      # luci-app-poweroffdevice（关机）
@@ -355,6 +358,74 @@ if [ "$ADD_OPENLIST" = "true" ]; then
   clone https://github.com/sbwml/luci-app-openlist2 "$PKG_DIR/luci-app-openlist2" main
 fi
 
+# --- FastNet --------------------------------------------------------
+# 源：kiddin9/op-packages（monorepo，根目录无 Makefile，四个子包都要拷）。
+# 固定到已验证的提交；上游 Makefile 的 PKG_HASH:=skip 换成 istoreos-app-hub
+# 发布页公布的 SHA256，避免部分 buildroot 版本不认 skip 导致下载校验失败。
+if [ "$ADD_FASTNET" = "true" ]; then
+  FN_REV="bb5f83e9b993c05a0ba7ebabc4bb4540b4363a52"
+  FN_TMP="$(mktemp -d)/fastnet"
+  if clone https://github.com/kiddin9/op-packages "$FN_TMP" main; then
+    if ! git -C "$FN_TMP" fetch --depth 1 origin "$FN_REV" >/dev/null 2>&1 ||
+       ! git -C "$FN_TMP" checkout -q FETCH_HEAD; then
+      echo "::error::kiddin9/op-packages 无法切到固定提交 $FN_REV"
+      exit 1
+    fi
+    for p in fastnet luci-app-fastnet luci-lib-linkeaseauth linkease-app-entry; do
+      if [ ! -f "$FN_TMP/$p/Makefile" ]; then
+        echo "::error::$FN_TMP/$p/Makefile 不存在，FastNet 依赖链会断"
+        exit 1
+      fi
+      rm -rf "$PKG_DIR/$p"
+      cp -r "$FN_TMP/$p" "$PKG_DIR/"
+      echo "✅ 已拷贝: $p"
+    done
+    sed -i 's/^PKG_HASH:=skip$/PKG_HASH:=7201986d9b01b83ba6eb3fd0080916caf31a01fb26a0fcc216c53a6e6297b8ba/' \
+      "$PKG_DIR/fastnet/Makefile"
+    sed -i '/^LINKEASE_RUNTIME_ARCH:=arm64$/{n;s/^PKG_HASH:=skip$/PKG_HASH:=ef4a48e999339bdd6c2a802ce1c1fbcb885ad28c7ed63315a21d4034d1e66a2c/;}' \
+      "$PKG_DIR/linkease-app-entry/Makefile"
+    grep -q '^PKG_HASH:=7201986d' "$PKG_DIR/fastnet/Makefile" || {
+      echo "::error::fastnet PKG_HASH 补丁失败"; exit 1; }
+    grep -q '^PKG_HASH:=ef4a48e9' "$PKG_DIR/linkease-app-entry/Makefile" || {
+      echo "::error::linkease-app-entry(arm64) PKG_HASH 补丁失败"; exit 1; }
+    echo "✅ FastNet 运行时 SHA256 已补齐（arm64）"
+  else
+    echo "::error::kiddin9/op-packages 拉取失败，FastNet 会被 defconfig 剔除"
+    exit 1
+  fi
+  rm -rf "$FN_TMP"
+fi
+
+# --- 7Dollar 主题（Makefile 就在仓库根目录，可直接 clone 到 package/custom） ---
+if [ "$ADD_7DOLLAR" = "true" ]; then
+  D7_TMP="$(mktemp -d)/7dollar"
+  if clone https://github.com/itsmaiGe/luci-theme-7dollar "$D7_TMP" main \
+     && [ -f "$D7_TMP/Makefile" ]; then
+    rm -rf "$PKG_DIR/luci-theme-7dollar"
+    cp -r "$D7_TMP" "$PKG_DIR/luci-theme-7dollar"
+    echo "✅ 已拷贝: luci-theme-7dollar"
+  else
+    echo "::error::luci-theme-7dollar 拉取失败或结构变化"
+    exit 1
+  fi
+  rm -rf "$D7_TMP"
+fi
+
+# --- Vantage 主题（Makefile 在 luci-theme-vantage/ 子目录，不能直接 clone 到 package/custom） ---
+if [ "$ADD_VANTAGE" = "true" ]; then
+  VG_TMP="$(mktemp -d)/vantage"
+  if clone https://github.com/anothaDev/luci-theme-vantage "$VG_TMP" main \
+     && [ -f "$VG_TMP/luci-theme-vantage/Makefile" ]; then
+    rm -rf "$PKG_DIR/luci-theme-vantage"
+    cp -a "$VG_TMP/luci-theme-vantage" "$PKG_DIR/luci-theme-vantage"
+    echo "✅ 已拷贝: luci-theme-vantage"
+  else
+    echo "::error::luci-theme-vantage 拉取失败或结构变化"
+    exit 1
+  fi
+  rm -rf "$VG_TMP"
+fi
+
 # --- smartdns ---
 # ⚠ 不拉 pymumu/smartdns 本体：与 feeds/packages/net/smartdns 同名。
 if [ "$ADD_SMARTDNS" = "true" ]; then
@@ -585,12 +656,15 @@ if [ -n "$(ls -A "$PKG_DIR" 2>/dev/null)" ]; then
 
   # 与 configs/*.config 里 =y 的包一一对应；没进索引的会被 defconfig 静默剔除。
   [ "$ADD_FLUENT"    = "true" ] && REQUIRED="$REQUIRED luci-theme-fluent"
+  [ "$ADD_7DOLLAR"   = "true" ] && REQUIRED="$REQUIRED luci-theme-7dollar"
+  [ "$ADD_VANTAGE"   = "true" ] && REQUIRED="$REQUIRED luci-theme-vantage"
   [ "$ADD_OPENCLASH" = "true" ] && REQUIRED="$REQUIRED luci-app-openclash"
   [ "$ADD_PASSWALL"  = "true" ] && REQUIRED="$REQUIRED luci-app-passwall"
   [ "$ADD_MOSDNS"    = "true" ] && REQUIRED="$REQUIRED luci-app-mosdns"
   [ "$ADD_LUCKY"     = "true" ] && REQUIRED="$REQUIRED luci-app-lucky"
   [ "$ADD_TAILSCALE" = "true" ] && REQUIRED="$REQUIRED luci-app-tailscale"
   [ "$ADD_OPENLIST"  = "true" ] && REQUIRED="$REQUIRED luci-app-openlist2"
+  [ "$ADD_FASTNET"   = "true" ] && REQUIRED="$REQUIRED fastnet luci-app-fastnet luci-lib-linkeaseauth linkease-app-entry"
   [ "$ADD_SMARTDNS"  = "true" ] && REQUIRED="$REQUIRED luci-app-smartdns"
   [ "$ADD_EASYTIER"  = "true" ] && REQUIRED="$REQUIRED luci-app-easytier"
   [ "$ADD_POWEROFF"  = "true" ] && REQUIRED="$REQUIRED luci-app-poweroffdevice"

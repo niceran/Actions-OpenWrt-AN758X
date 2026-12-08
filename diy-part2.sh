@@ -3,13 +3,18 @@
 # diy-part2.sh —— 默认值定制（.config 加载后运行，cwd = ponwrt 根）
 #   1) 时区 CST-8 / Asia/Shanghai   2) 5G WiFi：CN / auto / HE160
 #   3) 概览页 CPU 行 USR/SYS + 每核   4) 固件版本追加作者与构建时间
+#   5) LAN 默认 IP 192.168.1.1 + LuCI 默认主题 Vantage
 # ================================================================
 
 set -euo pipefail
 
 echo "=========================================="
-echo "默认值定制：时区 + 5G WiFi (diy-part2.sh)"
+echo "默认值定制：时区 + 5G WiFi + LAN IP + 主题 (diy-part2.sh)"
 echo "=========================================="
+
+# LAN IP 与 LuCI 默认主题（编译期常量，写进 config_generate 与 uci-defaults）
+LAN_IP="${LAN_IP:-192.168.1.1}"
+DEFAULT_THEME="${DEFAULT_THEME:-/luci-static/vantage}"
 
 # 5G 无线参数（编译期常量，写进生成的 uci-defaults 脚本）
 WIFI_5G_COUNTRY="${WIFI_5G_COUNTRY:-CN}"       # 国家代码（CN = 中国）
@@ -23,6 +28,7 @@ FW_BUILD_TIME="${FW_BUILD_TIME:-}"
 FW_DESC_SUFFIX="${FW_DESC_SUFFIX:-}"
 
 echo "配置：5G country=$WIFI_5G_COUNTRY channel=$WIFI_5G_CHANNEL htmode=$WIFI_5G_HTMODE fallback=$WIFI_5G_FALLBACK"
+echo "配置：LAN_IP=$LAN_IP  DEFAULT_THEME=$DEFAULT_THEME"
 echo "配置：FW_AUTHOR=$FW_AUTHOR"
 
 # 1. 改 config_generate 默认值（首次开机生成的 /etc/config/system）
@@ -33,6 +39,10 @@ if [ -f "$CFG" ]; then
   sed -i "s/option timezone.*/option timezone 'CST-8'/" "$CFG"
   sed -i "s/option zonename.*/option zonename 'Asia\/Shanghai'/" "$CFG"
   echo "✅ config_generate 默认时区 -> CST-8 / Asia/Shanghai"
+  # 编译期改 config_generate 的 LAN 默认地址（immortalwrt/openwrt 模板里通常是
+  # 192.168.1.1，ponwrt 若改过则一并覆盖成目标地址）
+  sed -i "s/192\.168\.[0-9]\+\.1/${LAN_IP}/g" "$CFG"
+  echo "✅ config_generate 默认 LAN IP -> $LAN_IP"
 else
   echo "::warning::未找到 $CFG，跳过默认值修改"
 fi
@@ -50,6 +60,27 @@ exit 0
 EOF
 chmod +x files/etc/uci-defaults/99-timezone-cn
 echo "✅ uci-defaults 时区脚本已写入"
+
+# 2b. 首启强制刷 LAN IP 与 LuCI 默认主题
+#     编译期已改 config_generate，这里再兜底一层：保留配置升级 / 首次开机
+#     都能拿到目标地址。Vantage 与 7Dollar 并存时默认进 Vantage。
+mkdir -p files/etc/uci-defaults
+cat > files/etc/uci-defaults/97-default-lan-theme <<UCEOF
+#!/bin/sh
+# 由 diy-part2.sh 生成：LAN_IP=${LAN_IP}，DEFAULT_THEME=${DEFAULT_THEME}
+
+uci -q get network.lan >/dev/null 2>&1 || uci -q set network.lan=interface
+uci -q set network.lan.ipaddr='$LAN_IP'
+uci -q commit network
+
+uci -q get luci.main >/dev/null 2>&1 || uci -q set luci.main=core
+uci -q set luci.main.mediaurlbase='$DEFAULT_THEME'
+uci -q commit luci
+
+exit 0
+UCEOF
+chmod +x files/etc/uci-defaults/97-default-lan-theme
+echo "✅ uci-defaults LAN IP + 默认主题脚本已写入 ($LAN_IP / $DEFAULT_THEME)"
 
 # 3. 亚洲时区数据库（LuCI 显示与时区切换需要）
 if [ -f .config ]; then
