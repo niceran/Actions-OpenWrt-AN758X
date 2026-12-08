@@ -23,8 +23,8 @@ env:
   TZ: Asia/Shanghai
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   REPO_BRANCH: ${{ github.event.inputs.branch || 'master' }}
-  SOC: ${{ github.event.inputs.soc || 'an7581' }}
-  PROFILE: ${{ github.event.inputs.profile || 'fiberhome_hg5585f-ct' }}
+  SOC: ${{ github.event.inputs.soc || 'an7583' }}
+  PROFILE: ${{ github.event.inputs.profile || 'nokia_xg-040g-mf-ubi' }}
   BUILD_SCOPE: ${{ github.event.inputs.scope || 'firmware' }}
   IGNORE_CACHE: ${{ github.event.inputs.ignore_cache || 'false' }}
   FW_BUILD_TIME: ''                 # 留空 = 自动取构建时时间（Asia/Shanghai）
@@ -47,7 +47,7 @@ on:
       source:
         description: '编译源码仓库'
         required: true
-        default: 'fork'
+        default: 'pbs05/ponwrt'
         type: choice
         options:
           - fork
@@ -59,7 +59,7 @@ on:
       soc:
         description: 'SoC 平台'
         required: true
-        default: 'an7581'
+        default: 'an7583'
         type: choice
         options:
           - an7581
@@ -67,7 +67,7 @@ on:
       profile:
         description: '机型 profile (all=全机型编译)'
         required: true
-        default: 'fiberhome_an4475-g2'
+        default: 'nokia_xg-040g-mf-ubi'
         type: choice
         options:
           - fiberhome_hg5585f-cu
