@@ -3,18 +3,25 @@
 # diy-part2.sh —— 默认值定制（.config 加载后运行，cwd = ponwrt 根）
 #   1) 时区 CST-8 / Asia/Shanghai   2) 5G WiFi：CN / auto / HE160
 #   3) 概览页 CPU 行 USR/SYS + 每核   4) 固件版本追加作者与构建时间
-#   5) LAN 默认 IP 192.168.1.1 + LuCI 默认主题 Vantage
+#   5) LAN 默认 IP 192.168.100.1 + LuCI 默认主题 Vantage
+#   6) PON 身份（ri 卷：SN / board_mac）与 LOID 默认值
 # ================================================================
 
 set -euo pipefail
 
 echo "=========================================="
-echo "默认值定制：时区 + 5G WiFi + LAN IP + 主题 (diy-part2.sh)"
+echo "默认值定制：时区 + 5G WiFi + LAN IP + 主题 + PON 身份 (diy-part2.sh)"
 echo "=========================================="
 
 # LAN IP 与 LuCI 默认主题（编译期常量，写进 config_generate 与 uci-defaults）
-LAN_IP="${LAN_IP:-192.168.1.1}"
+LAN_IP="${LAN_IP:-192.168.100.1}"
 DEFAULT_THEME="${DEFAULT_THEME:-/luci-static/vantage}"
+
+# PON 身份与认证默认值（首启写进 ri 卷与 /etc/config/pon）
+# SN 必须是 4 位厂商码 + 8 位十六进制，共 12 位（nokia-ri-v1 / pon-ascii12）
+PON_SN="${PON_SN:-SKYWA03E3C52}"
+PON_MAC="${PON_MAC:-68:1a:a4:22:7d:bc}"
+PON_LOID="${PON_LOID:-5922090273829453}"
 
 # 5G 无线参数（编译期常量，写进生成的 uci-defaults 脚本）
 WIFI_5G_COUNTRY="${WIFI_5G_COUNTRY:-CN}"       # 国家代码（CN = 中国）
@@ -29,6 +36,7 @@ FW_DESC_SUFFIX="${FW_DESC_SUFFIX:-}"
 
 echo "配置：5G country=$WIFI_5G_COUNTRY channel=$WIFI_5G_CHANNEL htmode=$WIFI_5G_HTMODE fallback=$WIFI_5G_FALLBACK"
 echo "配置：LAN_IP=$LAN_IP  DEFAULT_THEME=$DEFAULT_THEME"
+echo "配置：PON_SN=$PON_SN  PON_MAC=$PON_MAC  PON_LOID=$PON_LOID"
 echo "配置：FW_AUTHOR=$FW_AUTHOR"
 
 # 1. 改 config_generate 默认值（首次开机生成的 /etc/config/system）
@@ -81,6 +89,51 @@ exit 0
 UCEOF
 chmod +x files/etc/uci-defaults/97-default-lan-theme
 echo "✅ uci-defaults LAN IP + 默认主题脚本已写入 ($LAN_IP / $DEFAULT_THEME)"
+
+# ---------------------------------------------------------
+# 2c. PON 身份默认值：ri 卷（SN / MAC）+ UCI（SN / LOID）
+#     ri 卷用 pon-board-identity 写 nokia-ri-v1 的 pon_sn / board_mac，
+#     工具会同步 VSSN 副本与两条 128B 记录校验和；失败不阻断启动。
+#     UCI 侧写 /etc/config/pon 的 xpon.line0 与 omci.line0_omci。
+# ---------------------------------------------------------
+mkdir -p files/etc/uci-defaults
+cat > files/etc/uci-defaults/98-pon-identity <<UCEOF
+#!/bin/sh
+# 由 diy-part2.sh 生成：SN=$PON_SN  MAC=$PON_MAC  LOID=$PON_LOID
+
+# 1) ri 卷物理身份：仅在本机首次应用，避免保留配置升级时覆盖用户自改身份
+if [ ! -f /etc/.pon-identity-defaults-applied ]; then
+	IDENT_BIN=""
+	for cand in /usr/libexec/pon-board-identity /usr/sbin/pon-board-identity /usr/bin/pon-board-identity; do
+		[ -x "\$cand" ] && { IDENT_BIN="\$cand"; break; }
+	done
+	[ -n "\$IDENT_BIN" ] || IDENT_BIN="\$(command -v pon-board-identity 2>/dev/null)"
+
+	if [ -n "\$IDENT_BIN" ]; then
+		if "\$IDENT_BIN" write ri pon_sn='$PON_SN' board_mac='$PON_MAC' 2>/dev/null; then
+			logger -t pon-identity "ri identity set: SN=$PON_SN MAC=$PON_MAC"
+			touch /etc/.pon-identity-defaults-applied
+		else
+			logger -t pon-identity "ri write failed; keeping factory identity"
+		fi
+	else
+		logger -t pon-identity "pon-board-identity not found; skip ri write"
+	fi
+fi
+
+# 2) UCI：SN 与 LOID（Airoha PonWrt 用 /etc/config/pon）
+uci -q get xpon.line0 >/dev/null 2>&1 || uci -q set xpon.line0=xpon
+uci -q set xpon.line0.device='pon0'
+uci -q set xpon.line0.serial_number='$PON_SN'
+
+uci -q get omci.line0_omci >/dev/null 2>&1 || uci -q set omci.line0_omci=omci
+uci -q set omci.line0_omci.loid='$PON_LOID'
+
+uci -q commit pon
+exit 0
+UCEOF
+chmod +x files/etc/uci-defaults/98-pon-identity
+echo "✅ uci-defaults PON 身份脚本已写入 (SN=$PON_SN MAC=$PON_MAC LOID=$PON_LOID)"
 
 # 3. 亚洲时区数据库（LuCI 显示与时区切换需要）
 if [ -f .config ]; then
