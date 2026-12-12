@@ -403,7 +403,18 @@ if [ "$ADD_7DOLLAR" = "true" ]; then
      && [ -f "$D7_TMP/Makefile" ]; then
     rm -rf "$PKG_DIR/luci-theme-7dollar"
     cp -r "$D7_TMP" "$PKG_DIR/luci-theme-7dollar"
-    echo "✅ 已拷贝: luci-theme-7dollar"
+    # 该主题的 ucode 模板 (header.ut / sysauth.ut) 有
+    #   import { model } from 'luci.7dollar'
+    # 而 luci.mk 的默认 LUCI_UT_CFLAGS 的 dynlink 列表里没有 luci.7dollar，
+    # ucode -T 编译期解析不到模块 → "Unable to resolve path for module"。
+    # 主题自带 ucode/7dollar.uc（安装为 luci.7dollar），把它加入 dynlink。
+    D7_MK="$PKG_DIR/luci-theme-7dollar/Makefile"
+    if ! grep -q 'dynlink=luci.7dollar' "$D7_MK"; then
+      sed -i '/^include \$(TOPDIR)\/feeds\/luci\/luci.mk/i LUCI_UT_CFLAGS += ,dynlink=luci.7dollar' "$D7_MK"
+    fi
+    grep -q 'dynlink=luci.7dollar' "$D7_MK" || {
+      echo "::error::luci-theme-7dollar 补丁失败（未写入 dynlink=luci.7dollar）"; exit 1; }
+    echo "✅ 已拷贝: luci-theme-7dollar（已补 dynlink=luci.7dollar）"
   else
     echo "::error::luci-theme-7dollar 拉取失败或结构变化"
     exit 1
