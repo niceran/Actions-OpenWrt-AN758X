@@ -418,11 +418,25 @@ if [ "$ADD_7DOLLAR" = "true" ]; then
     #   空格会把参数拆成两半。
     D7_MK="$PKG_DIR/luci-theme-7dollar/Makefile"
     D7_FIX='LUCI_UT_CFLAGS:=$(LUCI_UT_CFLAGS),dynlink=luci.7dollar'
+    # ⚠ 用 awk 只插入一次：GNU sed 的 `0,/re/a TEXT` 会对地址范围内【每一行】
+    #   都追加 TEXT，而 include luci.mk 在 Makefile 第 43 行 → 插入 43 次，
+    #   其中一次正好插在 LUCI_DESCRIPTION 的 `\` 续行和它的 tab 续行之间，
+    #   打断续行产生孤立 tab 行 → make 报 "recipe commences before first
+    #   target"（Makefile:29），包进不了 tmp/.packageinfo（日志实证）。
+    #   awk 用 done 标志保证只插一次，且不碰任何续行。
     if ! grep -qF "$D7_FIX" "$D7_MK"; then
-      sed -i "0,/^include \$(TOPDIR)\/feeds\/luci\/luci.mk/a $D7_FIX" "$D7_MK"
+      awk -v fix="$D7_FIX" '
+        !done && index($0, "include $(TOPDIR)/feeds/luci/luci.mk") {
+          print; print fix; done = 1; next
+        }
+        { print }
+      ' "$D7_MK" > "$D7_MK.awktmp" && mv "$D7_MK.awktmp" "$D7_MK" || {
+        echo "::error::luci-theme-7dollar awk 补丁执行失败"; exit 1; }
     fi
-    grep -qF "$D7_FIX" "$D7_MK" || {
-      echo "::error::luci-theme-7dollar 补丁失败（未在 include luci.mk 之后写入 dynlink=luci.7dollar）"; exit 1; }
+    # 校验：恰好一处，且后续行不是孤立 tab（防止再次出现续行被打断）
+    n=$(grep -cF "$D7_FIX" "$D7_MK")
+    [ "$n" -eq 1 ] || {
+      echo "::error::luci-theme-7dollar 补丁行数应为 1，实为 $n"; exit 1; }
     echo "✅ 已拷贝: luci-theme-7dollar（已在 include 之后补 dynlink=luci.7dollar，保留核心模块）"
   else
     echo "::error::luci-theme-7dollar 拉取失败或结构变化"
