@@ -408,13 +408,22 @@ if [ "$ADD_7DOLLAR" = "true" ]; then
     # 而 luci.mk 的默认 LUCI_UT_CFLAGS 的 dynlink 列表里没有 luci.7dollar，
     # ucode -T 编译期解析不到模块 → "Unable to resolve path for module"。
     # 主题自带 ucode/7dollar.uc（安装为 luci.7dollar），把它加入 dynlink。
+    #
+    # ⚠ 必须放在 `include luci.mk` 之后：luci.mk 用 `LUCI_UT_CFLAGS?=<默认列表>`
+    #   定义完整 dynlink（luci.core/digest/log/...）。之前用 `+=` 插在 include
+    #   之前，先创建了变量使 ?= 失效，最终值只剩 ",dynlink=luci.7dollar"，
+    #   模板里 `import ... from 'luci.core'` 反而解析不到（日志实证）。
+    # ⚠ 用 `:=` + $(LUCI_UT_CFLAGS) 拼接，不能用 `+=`：make 的 += 会在中间插空格，
+    #   而 luci.mk 的 recipe 是 `ucode -T, -s -c$(LUCI_UT_CFLAGS)`（无引号），
+    #   空格会把参数拆成两半。
     D7_MK="$PKG_DIR/luci-theme-7dollar/Makefile"
-    if ! grep -q 'dynlink=luci.7dollar' "$D7_MK"; then
-      sed -i '/^include \$(TOPDIR)\/feeds\/luci\/luci.mk/i LUCI_UT_CFLAGS += ,dynlink=luci.7dollar' "$D7_MK"
+    D7_FIX='LUCI_UT_CFLAGS:=$(LUCI_UT_CFLAGS),dynlink=luci.7dollar'
+    if ! grep -qF "$D7_FIX" "$D7_MK"; then
+      sed -i "0,/^include \$(TOPDIR)\/feeds\/luci\/luci.mk/a $D7_FIX" "$D7_MK"
     fi
-    grep -q 'dynlink=luci.7dollar' "$D7_MK" || {
-      echo "::error::luci-theme-7dollar 补丁失败（未写入 dynlink=luci.7dollar）"; exit 1; }
-    echo "✅ 已拷贝: luci-theme-7dollar（已补 dynlink=luci.7dollar）"
+    grep -qF "$D7_FIX" "$D7_MK" || {
+      echo "::error::luci-theme-7dollar 补丁失败（未在 include luci.mk 之后写入 dynlink=luci.7dollar）"; exit 1; }
+    echo "✅ 已拷贝: luci-theme-7dollar（已在 include 之后补 dynlink=luci.7dollar，保留核心模块）"
   else
     echo "::error::luci-theme-7dollar 拉取失败或结构变化"
     exit 1
