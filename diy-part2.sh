@@ -71,7 +71,7 @@ echo "✅ uci-defaults 时区脚本已写入"
 
 # 2b. 首启强制刷 LAN IP 与 LuCI 默认主题
 #     编译期已改 config_generate，这里再兜底一层：保留配置升级 / 首次开机
-#     都能拿到目标地址。Vantage 与 7Dollar 并存时默认进 Vantage。
+#     都能拿到目标地址。默认主题为 Vantage（7Dollar 已移除）。
 mkdir -p files/etc/uci-defaults
 cat > files/etc/uci-defaults/97-default-lan-theme <<UCEOF
 #!/bin/sh
