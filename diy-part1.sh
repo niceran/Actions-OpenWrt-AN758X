@@ -32,7 +32,7 @@ ADD_LUCKY=true         # luci-app-lucky（DDNS + socat）
 ADD_TAILSCALE=true     # luci-app-tailscale（本体只用 feeds 的 tailscale）
 ADD_OPENLIST=true      # luci-app-openlist2（alist/openlist 挂载）
 ADD_FASTNET=true       # fastnet + luci-app-fastnet（kiddin9/op-packages，预编译 arm64 运行时）
-ADD_7DOLLAR=true       # luci-theme-7dollar（Makefile 在仓库根目录）
+ADD_7DOLLAR=false      # luci-theme-7dollar 已移除（ucode dynlink=luci.7dollar 编译失败，默认主题用 vantage）
 ADD_VANTAGE=true       # luci-theme-vantage（Makefile 在子目录，默认主题由 diy-part2.sh 设置）
 ADD_SMARTDNS=true      # luci-app-smartdns（本体只用 feeds 的 smartdns）
 ADD_EASYTIER=true      # luci-app-easytier（另需 kmod-tun + easytier 本体，Rust 编译较慢）
@@ -396,54 +396,10 @@ if [ "$ADD_FASTNET" = "true" ]; then
   rm -rf "$FN_TMP"
 fi
 
-# --- 7Dollar 主题（Makefile 就在仓库根目录，可直接 clone 到 package/custom） ---
-if [ "$ADD_7DOLLAR" = "true" ]; then
-  D7_TMP="$(mktemp -d)/7dollar"
-  if clone https://github.com/itsmaiGe/luci-theme-7dollar "$D7_TMP" main \
-     && [ -f "$D7_TMP/Makefile" ]; then
-    rm -rf "$PKG_DIR/luci-theme-7dollar"
-    cp -r "$D7_TMP" "$PKG_DIR/luci-theme-7dollar"
-    # 该主题的 ucode 模板 (header.ut / sysauth.ut) 有
-    #   import { model } from 'luci.7dollar'
-    # 而 luci.mk 的默认 LUCI_UT_CFLAGS 的 dynlink 列表里没有 luci.7dollar，
-    # ucode -T 编译期解析不到模块 → "Unable to resolve path for module"。
-    # 主题自带 ucode/7dollar.uc（安装为 luci.7dollar），把它加入 dynlink。
-    #
-    # ⚠ 必须放在 `include luci.mk` 之后：luci.mk 用 `LUCI_UT_CFLAGS?=<默认列表>`
-    #   定义完整 dynlink（luci.core/digest/log/...）。之前用 `+=` 插在 include
-    #   之前，先创建了变量使 ?= 失效，最终值只剩 ",dynlink=luci.7dollar"，
-    #   模板里 `import ... from 'luci.core'` 反而解析不到（日志实证）。
-    # ⚠ 用 `:=` + $(LUCI_UT_CFLAGS) 拼接，不能用 `+=`：make 的 += 会在中间插空格，
-    #   而 luci.mk 的 recipe 是 `ucode -T, -s -c$(LUCI_UT_CFLAGS)`（无引号），
-    #   空格会把参数拆成两半。
-    D7_MK="$PKG_DIR/luci-theme-7dollar/Makefile"
-    D7_FIX='LUCI_UT_CFLAGS:=$(LUCI_UT_CFLAGS),dynlink=luci.7dollar'
-    # ⚠ 用 awk 只插入一次：GNU sed 的 `0,/re/a TEXT` 会对地址范围内【每一行】
-    #   都追加 TEXT，而 include luci.mk 在 Makefile 第 43 行 → 插入 43 次，
-    #   其中一次正好插在 LUCI_DESCRIPTION 的 `\` 续行和它的 tab 续行之间，
-    #   打断续行产生孤立 tab 行 → make 报 "recipe commences before first
-    #   target"（Makefile:29），包进不了 tmp/.packageinfo（日志实证）。
-    #   awk 用 done 标志保证只插一次，且不碰任何续行。
-    if ! grep -qF "$D7_FIX" "$D7_MK"; then
-      awk -v fix="$D7_FIX" '
-        !done && index($0, "include $(TOPDIR)/feeds/luci/luci.mk") {
-          print; print fix; done = 1; next
-        }
-        { print }
-      ' "$D7_MK" > "$D7_MK.awktmp" && mv "$D7_MK.awktmp" "$D7_MK" || {
-        echo "::error::luci-theme-7dollar awk 补丁执行失败"; exit 1; }
-    fi
-    # 校验：恰好一处，且后续行不是孤立 tab（防止再次出现续行被打断）
-    n=$(grep -cF "$D7_FIX" "$D7_MK")
-    [ "$n" -eq 1 ] || {
-      echo "::error::luci-theme-7dollar 补丁行数应为 1，实为 $n"; exit 1; }
-    echo "✅ 已拷贝: luci-theme-7dollar（已在 include 之后补 dynlink=luci.7dollar，保留核心模块）"
-  else
-    echo "::error::luci-theme-7dollar 拉取失败或结构变化"
-    exit 1
-  fi
-  rm -rf "$D7_TMP"
-fi
+# --- 7Dollar 主题已移除 ---
+# luci-theme-7dollar 的 ucode 模板依赖 luci.7dollar，编译期反复报
+#   "Unable to resolve path for module 'luci.7dollar'" 并中断 world 构建。
+# 默认主题继续使用 vantage（见 diy-part2.sh DEFAULT_THEME），不再拉包/打补丁。
 
 # --- Vantage 主题（Makefile 在 luci-theme-vantage/ 子目录，不能直接 clone 到 package/custom） ---
 if [ "$ADD_VANTAGE" = "true" ]; then
@@ -690,7 +646,6 @@ if [ -n "$(ls -A "$PKG_DIR" 2>/dev/null)" ]; then
 
   # 与 configs/*.config 里 =y 的包一一对应；没进索引的会被 defconfig 静默剔除。
   [ "$ADD_FLUENT"    = "true" ] && REQUIRED="$REQUIRED luci-theme-fluent"
-  [ "$ADD_7DOLLAR"   = "true" ] && REQUIRED="$REQUIRED luci-theme-7dollar"
   [ "$ADD_VANTAGE"   = "true" ] && REQUIRED="$REQUIRED luci-theme-vantage"
   [ "$ADD_OPENCLASH" = "true" ] && REQUIRED="$REQUIRED luci-app-openclash"
   [ "$ADD_PASSWALL"  = "true" ] && REQUIRED="$REQUIRED luci-app-passwall"
