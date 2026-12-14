@@ -412,6 +412,44 @@ if [ "$ADD_FASTNET" = "true" ]; then
   rm -rf "$FN_TMP"
 fi
 
+# --- Rust 源码自举：禁用从 CI 下载预编译 LLVM ----------------------------
+# 症状：make 报 "ERROR: failed to download llvm from ci" + curl 404，
+#       package/feeds/packages/rust [host] failed to build，world 中断。
+# 根因：rust bootstrap 默认 download-ci-llvm=true，去 ci-artifacts.rust-lang.org
+#       拉 rust-dev-<ver>-<host>.tar.xz；旧版构建过期被清理 → 404。
+# 修复：设 llvm.download-ci-llvm=false，改用 rust 源码树内的 LLVM 本地编译。
+# ⚠ 仅在源码自举（prebuilt_host=false）时需要；预编译模式 prepare-rust.sh
+#   会用 ci-prebuilt.mk 整个替换掉 Host/Compile，压根不走 x.py，本补丁无副作用。
+# ⚠ ponwrt 自带的 rust Makefile 版本不一（有的写 =true，有的缺这行），
+#   所以三种情况都覆盖：=true / =false / 缺失 → 统一强制为 false。
+RUST_MK="feeds/packages/lang/rust/Makefile"
+if [ -f "$RUST_MK" ]; then
+  if grep -q -- '--set=llvm.download-ci-llvm' "$RUST_MK"; then
+    # 已有一行：把 true/其他值统一改成 false
+    sed -i -E 's/--set=llvm\.download-ci-llvm=[^ \\]+/--set=llvm.download-ci-llvm=false/g' "$RUST_MK"
+    echo "✅ rust Makefile: llvm.download-ci-llvm 已强制为 false"
+  else
+    # 完全没有：在 HOST_CONFIGURE_ARGS 的 --bootstrap-cache-path 行后插入
+    awk '
+      { print }
+      /--bootstrap-cache-path/ && !done {
+        print "\t--set=llvm.download-ci-llvm=false \\"
+        done = 1
+      }
+    ' "$RUST_MK" > "$RUST_MK.rsktmp" && mv "$RUST_MK.rsktmp" "$RUST_MK"
+    echo "✅ rust Makefile: 已插入 --set=llvm.download-ci-llvm=false"
+  fi
+  # 若 1.96 的 download-rustc=if-unchanged 与该键冲突会 panic；显式关掉 rustc 下载兜底
+  if grep -q -- '--set=rust.download-rustc' "$RUST_MK"; then
+    sed -i -E 's/--set=rust\.download-rustc=[^ \\]+/--set=rust.download-rustc=false/g' "$RUST_MK"
+    echo "✅ rust Makefile: rust.download-rustc 已强制为 false（避免与 llvm 键冲突）"
+  fi
+  n=$(grep -c -- '--set=llvm.download-ci-llvm=false' "$RUST_MK")
+  [ "$n" -ge 1 ] || { echo "::error::rust llvm.download-ci-llvm=false 补丁失败"; exit 1; }
+else
+  echo "::warning::未找到 $RUST_MK，跳过 rust LLVM 补丁（若启用 rust 包仍会 404）"
+fi
+
 # --- 7Dollar 主题已移除 ---
 # luci-theme-7dollar 的 ucode 模板依赖 luci.7dollar，编译期反复报
 #   "Unable to resolve path for module 'luci.7dollar'" 并中断 world 构建。
