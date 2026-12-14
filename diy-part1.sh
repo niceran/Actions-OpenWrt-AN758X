@@ -389,6 +389,22 @@ if [ "$ADD_FASTNET" = "true" ]; then
     grep -q '^PKG_HASH:=ef4a48e9' "$PKG_DIR/linkease-app-entry/Makefile" || {
       echo "::error::linkease-app-entry(arm64) PKG_HASH 补丁失败"; exit 1; }
     echo "✅ FastNet 运行时 SHA256 已补齐（arm64）"
+    # 上游两个 LuCI 包把 release 号写进了 PKG_VERSION：
+    #   luci-lib-linkeaseauth: PKG_VERSION:=1.2.1-r3  + PKG_RELEASE:=9
+    #   luci-app-fastnet:      PKG_VERSION:=0.8.10-r1 + PKG_RELEASE:=10
+    # APK 生成器会再拼一个 -r<PKG_RELEASE>，得到 1.2.1-r3-r9 / 0.8.10-r1-r10，
+    # apk 校验报 "package version is invalid" 并中断 world 构建（日志实证）。
+    # 去掉 PKG_VERSION 末尾的 -rN，release 统一交给 PKG_RELEASE。
+    for p in luci-lib-linkeaseauth luci-app-fastnet; do
+      MK="$PKG_DIR/$p/Makefile"
+      if grep -qE '^PKG_VERSION:=.*-r[0-9]+[[:space:]]*$' "$MK"; then
+        sed -i -E 's/^(PKG_VERSION:=.*)-r[0-9]+[[:space:]]*$/\1/' "$MK"
+        echo "✅ $p: PKG_VERSION 去掉 -rN（避免 APK 版本非法）"
+      fi
+      if grep -qE '^PKG_VERSION:=.*-r[0-9]+[[:space:]]*$' "$MK"; then
+        echo "::error::$p PKG_VERSION 仍含 -rN，APK 会拒收"; exit 1
+      fi
+    done
   else
     echo "::error::kiddin9/op-packages 拉取失败，FastNet 会被 defconfig 剔除"
     exit 1
