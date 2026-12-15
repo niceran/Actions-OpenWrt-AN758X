@@ -20,7 +20,7 @@ DEFAULT_THEME="${DEFAULT_THEME:-/luci-static/vantage}"
 # PON 身份与认证默认值（首启写进 ri 卷与 /etc/config/pon）
 # SN 必须是 4 位厂商码 + 8 位十六进制，共 12 位（nokia-ri-v1 / pon-ascii12）
 PON_SN="${PON_SN:-SKYWA03E3C52}"
-PON_MAC="${PON_MAC:-68:1a:a4:22:7d:bc}"
+PON_MAC="${PON_MAC:-68:1A:A4:22:7D:BC}"     # 保持原 PON MAC（与随机 LAN MAC 完全隔离）
 PON_LOID="${PON_LOID:-5922090273829453}"
 
 # 5G 无线参数（编译期常量，写进生成的 uci-defaults 脚本）
@@ -89,6 +89,42 @@ exit 0
 UCEOF
 chmod +x files/etc/uci-defaults/97-default-lan-theme
 echo "✅ uci-defaults LAN IP + 默认主题脚本已写入 ($LAN_IP / $DEFAULT_THEME)"
+
+# 2b-2. LAN MAC 首启随机生成（本地管理位，避免多机撞 MAC）
+#     只写 network.lan.macaddr，绝不碰 PON 身份（ri 卷 board_mac 由 98-pon-identity 独占）。
+#     marker 防止保留配置升级时把用户已固定的 LAN MAC 又随机掉。
+mkdir -p files/etc/uci-defaults
+cat > files/etc/uci-defaults/97b-lan-mac-random <<LMEOF
+#!/bin/sh
+# 由 diy-part2.sh 生成：LAN 口 MAC 首次开机随机生成（本地管理单播地址）。
+MARK=/etc/.lan-mac-random-applied
+[ -f "\$MARK" ] && exit 0
+
+# 从 /dev/urandom 取 6 字节，格式化成 aa:bb:cc:dd:ee:ff（busybox od/tr/sed 即可）
+MAC=""
+if [ -r /dev/urandom ]; then
+	MAC="\$(od -An -N6 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n' | sed 's/../&:/g; s/:\$//')"
+fi
+# 兜底：内核 uuid 随机源（设备一定有），取其前 12 位 hex
+if [ -z "\$MAC" ] && [ -r /proc/sys/kernel/random/uuid ]; then
+	HEX="\$(tr -d '-' </proc/sys/kernel/random/uuid | cut -c1-12)"
+	MAC="\$(printf '%s' "\$HEX" | sed 's/../&:/g; s/:\$//')"
+fi
+
+# 首字节置本地管理位（bit1=1）、清组播位（bit0=0）：(b | 0x02) & 0xfe
+H="\$(printf '%s' "\$MAC" | cut -d: -f1)"
+B1="\$(printf '%02x' \$(( (0x\$H | 2) & 0xfe )) 2>/dev/null)"
+[ -n "\$B1" ] && MAC="\$B1:\$(printf '%s' "\$MAC" | cut -d: -f2-)"
+
+uci -q get network.lan >/dev/null 2>&1 || uci -q set network.lan=interface
+uci -q set network.lan.macaddr="\$MAC"
+uci -q commit network
+touch "\$MARK"
+logger -t lan-mac "random LAN MAC set: \$MAC (PON identity untouched)"
+exit 0
+LMEOF
+chmod +x files/etc/uci-defaults/97b-lan-mac-random
+echo "✅ uci-defaults LAN MAC 随机脚本已写入（仅 network.lan.macaddr，首启生效）"
 
 # ---------------------------------------------------------
 # 2c. PON 身份默认值：ri 卷（SN / MAC）+ UCI（SN / LOID）

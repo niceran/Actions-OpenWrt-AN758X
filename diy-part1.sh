@@ -34,6 +34,7 @@ ADD_OPENLIST=true      # luci-app-openlist2（alist/openlist 挂载）
 ADD_FASTNET=true       # fastnet + luci-app-fastnet（kiddin9/op-packages，预编译 arm64 运行时）
 ADD_7DOLLAR=false      # luci-theme-7dollar 已移除（ucode dynlink=luci.7dollar 编译失败，默认主题用 vantage）
 ADD_VANTAGE=true       # luci-theme-vantage（Makefile 在子目录，默认主题由 diy-part2.sh 设置）
+ADD_VANTAGE_DASH=true  # luci-app-vantage：Vantage 自带 live dashboard（登录后落地页 admin/dashboard）；依赖走 LUCI_DEPENDS 自动解析
 ADD_SMARTDNS=true      # luci-app-smartdns（本体只用 feeds 的 smartdns）
 ADD_EASYTIER=true      # luci-app-easytier（另需 kmod-tun + easytier 本体，Rust 编译较慢）
 ADD_POWEROFF=true      # luci-app-poweroffdevice（关机）
@@ -489,6 +490,18 @@ if [ "$ADD_VANTAGE" = "true" ]; then
     rm -rf "$PKG_DIR/luci-theme-vantage"
     cp -a "$VG_TMP/luci-theme-vantage" "$PKG_DIR/luci-theme-vantage"
     echo "✅ 已拷贝: luci-theme-vantage"
+    # 仪表盘（Live dashboard）在独立子包 luci-app-vantage，与主题源码同仓库。
+    # 只拷主题不拷它 → 登录后没有 admin/dashboard 落地页（用户反馈"仪表盘没打开"）。
+    if [ "$ADD_VANTAGE_DASH" = "true" ]; then
+      if [ -f "$VG_TMP/luci-app-vantage/Makefile" ]; then
+        rm -rf "$PKG_DIR/luci-app-vantage"
+        cp -a "$VG_TMP/luci-app-vantage" "$PKG_DIR/luci-app-vantage"
+        echo "✅ 已拷贝: luci-app-vantage（仪表盘，登录落地页）"
+      else
+        echo "::error::luci-app-vantage 不存在，仪表盘无法编译"
+        exit 1
+      fi
+    fi
   else
     echo "::error::luci-theme-vantage 拉取失败或结构变化"
     exit 1
@@ -726,7 +739,8 @@ if [ -n "$(ls -A "$PKG_DIR" 2>/dev/null)" ]; then
 
   # 与 configs/*.config 里 =y 的包一一对应；没进索引的会被 defconfig 静默剔除。
   [ "$ADD_FLUENT"    = "true" ] && REQUIRED="$REQUIRED luci-theme-fluent"
-  [ "$ADD_VANTAGE"   = "true" ] && REQUIRED="$REQUIRED luci-theme-vantage"
+  [ "$ADD_VANTAGE"       = "true" ] && REQUIRED="$REQUIRED luci-theme-vantage"
+  [ "$ADD_VANTAGE_DASH"  = "true" ] && REQUIRED="$REQUIRED luci-app-vantage"
   [ "$ADD_OPENCLASH" = "true" ] && REQUIRED="$REQUIRED luci-app-openclash"
   [ "$ADD_PASSWALL"  = "true" ] && REQUIRED="$REQUIRED luci-app-passwall"
   [ "$ADD_MOSDNS"    = "true" ] && REQUIRED="$REQUIRED luci-app-mosdns"
