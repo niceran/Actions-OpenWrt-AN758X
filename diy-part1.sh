@@ -352,6 +352,32 @@ fi
 # --- tailscale ---
 if [ "$ADD_TAILSCALE" = "true" ]; then
   clone https://github.com/asvow/luci-app-tailscale "$PKG_DIR/luci-app-tailscale" main
+
+  # asvow 的 luci-app-tailscale 自带完整方案（root/ 会一并装进包）：
+  #   etc/config/tailscale、etc/init.d/tailscale、etc/hotplug.d/iface/40-tailscale、
+  #   usr/sbin/tailscale_helper、etc/uci-defaults/40_luci-tailscale
+  # 官方 feeds 的 tailscale 本体也装 etc/config/tailscale + etc/init.d/tailscale，
+  # 两个包抢同一批文件 → apk 安装阶段报
+  #   "trying to overwrite etc/config/tailscale owned by tailscale-..."
+  # 让 asvow 包独占这两个文件（功能超集：exit node/子网路由/自定义 server/authkey，
+  # 配套的 LuCI 设置页全靠它的 helper 传参），官方本体只保留 tailscaled 二进制。
+  TS_FEED_MK="feeds/packages/net/tailscale/Makefile"
+  if [ -f "$TS_FEED_MK" ]; then
+    awk '
+      /tailscale\.init[[:space:]]+.*\/etc\/init\.d\/tailscale/ { next }
+      /tailscale\.conf[[:space:]]+.*\/etc\/config\/tailscale/ { next }
+      /^[[:space:]]*\/etc\/config\/tailscale[[:space:]]*$/     { next }
+      { print }
+    ' "$TS_FEED_MK" > "$TS_FEED_MK.tmp" && mv "$TS_FEED_MK.tmp" "$TS_FEED_MK"
+    if grep -Eq '/etc/(init\.d|config)/tailscale' "$TS_FEED_MK"; then
+      echo "::error::tailscale 本体仍含 /etc/init.d 或 /etc/config/tailscale，APK 文件冲突未消除"
+      exit 1
+    fi
+    echo "✅ 已消除 tailscale 与 luci-app-tailscale 的文件冲突（本体只留二进制）"
+  else
+    echo "::error::未找到 $TS_FEED_MK，无法消除 tailscale 文件冲突"
+    exit 1
+  fi
 fi
 # --- openlist2 ---
 if [ "$ADD_OPENLIST" = "true" ]; then
