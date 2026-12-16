@@ -78,7 +78,14 @@ cat > files/etc/uci-defaults/97-default-lan-theme <<UCEOF
 # 由 diy-part2.sh 生成：LAN_IP=${LAN_IP}，DEFAULT_THEME=${DEFAULT_THEME}
 
 uci -q get network.lan >/dev/null 2>&1 || uci -q set network.lan=interface
+# 先删后设：清掉 config_generate 可能生成的 CIDR (list ipaddr x/24)，避免与
+# option ipaddr 并存产生双地址/掩码冲突。
+uci -q delete network.lan.ipaddr
 uci -q set network.lan.ipaddr='$LAN_IP'
+# 必须显式写 netmask：只写 ipaddr 会丢掩码 -> 掩码变 /32 ->
+# dnsmasq 无法生成 dhcp-range -> DHCP 失效（实测根因）。
+uci -q delete network.lan.netmask
+uci -q set network.lan.netmask='255.255.255.0'
 uci -q commit network
 
 uci -q get luci.main >/dev/null 2>&1 || uci -q set luci.main=core
