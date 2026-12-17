@@ -19,9 +19,15 @@ DEFAULT_THEME="${DEFAULT_THEME:-/luci-static/vantage}"
 
 # PON 身份与认证默认值（首启写进 ri 卷与 /etc/config/pon）
 # SN 必须是 4 位厂商码 + 8 位十六进制，共 12 位（nokia-ri-v1 / pon-ascii12）
+# VSSN = SN 后 8 位十六进制（A03E3C52）：pon-board-identity 在写 pon_sn 时，
+#        由 nokia-ri-v1 codec 自动派生到 ri 卷 vssn_offset=88 的镜像副本，
+#        无需单独字段；这里仅作日志/核对展示。
 PON_SN="${PON_SN:-SKYWA03E3C52}"
-PON_MAC="${PON_MAC:-68:1A:A4:22:7D:BC}"     # 保持原 PON MAC（与随机 LAN MAC 完全隔离）
+PON_VSSN="${PON_VSSN:-A03E3C52}"             # = SN 后 8 位，自动派生，不单独写
+PON_MAC="${PON_MAC:-68:1A:A4:22:7D:BC}"     # PON 物理 MAC（ri 卷 board_mac）
 PON_LOID="${PON_LOID:-5922090273829453}"
+PON_VENDOR_ID="${PON_VENDOR_ID:-SKYW}"       # OMCI/OAM vendor_id（SN 前 4 位）
+LAN_MAC="${LAN_MAC:-68:1A:A4:22:66:66}"     # LAN 口固定 MAC（用户指定）
 
 # 5G 无线参数（编译期常量，写进生成的 uci-defaults 脚本）
 WIFI_5G_COUNTRY="${WIFI_5G_COUNTRY:-CN}"       # 国家代码（CN = 中国）
@@ -36,7 +42,7 @@ FW_DESC_SUFFIX="${FW_DESC_SUFFIX:-}"
 
 echo "配置：5G country=$WIFI_5G_COUNTRY channel=$WIFI_5G_CHANNEL htmode=$WIFI_5G_HTMODE fallback=$WIFI_5G_FALLBACK"
 echo "配置：LAN_IP=$LAN_IP  DEFAULT_THEME=$DEFAULT_THEME"
-echo "配置：PON_SN=$PON_SN  PON_MAC=$PON_MAC  PON_LOID=$PON_LOID"
+echo "配置：PON_SN=$PON_SN  VSSN=$PON_VSSN(自动)  PON_MAC=$PON_MAC  VENDOR=$PON_VENDOR_ID  LOID=$PON_LOID  LAN_MAC=$LAN_MAC"
 echo "配置：FW_AUTHOR=$FW_AUTHOR"
 
 # 1. 改 config_generate 默认值（首次开机生成的 /etc/config/system）
@@ -97,41 +103,26 @@ UCEOF
 chmod +x files/etc/uci-defaults/97-default-lan-theme
 echo "✅ uci-defaults LAN IP + 默认主题脚本已写入 ($LAN_IP / $DEFAULT_THEME)"
 
-# 2b-2. LAN MAC 首启随机生成（本地管理位，避免多机撞 MAC）
+# 2b-2. LAN MAC 固定为指定值（用户要求：68:1A:A4:22:66:66）
 #     只写 network.lan.macaddr，绝不碰 PON 身份（ri 卷 board_mac 由 98-pon-identity 独占）。
-#     marker 防止保留配置升级时把用户已固定的 LAN MAC 又随机掉。
+#     marker 保证只在首次应用一次：保留配置升级时不覆盖用户后续自改的 LAN MAC。
 mkdir -p files/etc/uci-defaults
-cat > files/etc/uci-defaults/97b-lan-mac-random <<LMEOF
+rm -f files/etc/uci-defaults/97b-lan-mac-random
+cat > files/etc/uci-defaults/97b-lan-mac-fixed <<LMEOF
 #!/bin/sh
-# 由 diy-part2.sh 生成：LAN 口 MAC 首次开机随机生成（本地管理单播地址）。
-MARK=/etc/.lan-mac-random-applied
+# 由 diy-part2.sh 生成：LAN 口 MAC 固定为 ${LAN_MAC}（首启写入一次）。
+MARK=/etc/.lan-mac-fixed-applied
 [ -f "\$MARK" ] && exit 0
 
-# 从 /dev/urandom 取 6 字节，格式化成 aa:bb:cc:dd:ee:ff（busybox od/tr/sed 即可）
-MAC=""
-if [ -r /dev/urandom ]; then
-	MAC="\$(od -An -N6 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n' | sed 's/../&:/g; s/:\$//')"
-fi
-# 兜底：内核 uuid 随机源（设备一定有），取其前 12 位 hex
-if [ -z "\$MAC" ] && [ -r /proc/sys/kernel/random/uuid ]; then
-	HEX="\$(tr -d '-' </proc/sys/kernel/random/uuid | cut -c1-12)"
-	MAC="\$(printf '%s' "\$HEX" | sed 's/../&:/g; s/:\$//')"
-fi
-
-# 首字节置本地管理位（bit1=1）、清组播位（bit0=0）：(b | 0x02) & 0xfe
-H="\$(printf '%s' "\$MAC" | cut -d: -f1)"
-B1="\$(printf '%02x' \$(( (0x\$H | 2) & 0xfe )) 2>/dev/null)"
-[ -n "\$B1" ] && MAC="\$B1:\$(printf '%s' "\$MAC" | cut -d: -f2-)"
-
 uci -q get network.lan >/dev/null 2>&1 || uci -q set network.lan=interface
-uci -q set network.lan.macaddr="\$MAC"
+uci -q set network.lan.macaddr='$LAN_MAC'
 uci -q commit network
 touch "\$MARK"
-logger -t lan-mac "random LAN MAC set: \$MAC (PON identity untouched)"
+logger -t lan-mac "fixed LAN MAC set: $LAN_MAC (PON identity untouched)"
 exit 0
 LMEOF
-chmod +x files/etc/uci-defaults/97b-lan-mac-random
-echo "✅ uci-defaults LAN MAC 随机脚本已写入（仅 network.lan.macaddr，首启生效）"
+chmod +x files/etc/uci-defaults/97b-lan-mac-fixed
+echo "✅ uci-defaults LAN MAC 固定脚本已写入 ($LAN_MAC，仅 network.lan.macaddr，首启生效)"
 
 # ---------------------------------------------------------
 # 2c. PON 身份默认值：ri 卷（SN / MAC）+ UCI（SN / LOID）
@@ -142,7 +133,8 @@ echo "✅ uci-defaults LAN MAC 随机脚本已写入（仅 network.lan.macaddr�
 mkdir -p files/etc/uci-defaults
 cat > files/etc/uci-defaults/98-pon-identity <<UCEOF
 #!/bin/sh
-# 由 diy-part2.sh 生成：SN=$PON_SN  MAC=$PON_MAC  LOID=$PON_LOID
+# 由 diy-part2.sh 生成：SN=$PON_SN  VSSN=$PON_VSSN(SN后8位,自动)  MAC=$PON_MAC
+#                       VENDOR=$PON_VENDOR_ID  LOID=$PON_LOID
 
 # 1) ri 卷物理身份：仅在本机首次应用，避免保留配置升级时覆盖用户自改身份
 if [ ! -f /etc/.pon-identity-defaults-applied ]; then
@@ -153,8 +145,10 @@ if [ ! -f /etc/.pon-identity-defaults-applied ]; then
 	[ -n "\$IDENT_BIN" ] || IDENT_BIN="\$(command -v pon-board-identity 2>/dev/null)"
 
 	if [ -n "\$IDENT_BIN" ]; then
+		# 写 pon_sn 时 codec 自动从 SN 后 8 位派生 VSSN($PON_VSSN)写入镜像副本，
+		# 同时重写两条 128B 记录校验和；board_mac 为 PON 口物理 MAC。
 		if "\$IDENT_BIN" write ri pon_sn='$PON_SN' board_mac='$PON_MAC' 2>/dev/null; then
-			logger -t pon-identity "ri identity set: SN=$PON_SN MAC=$PON_MAC"
+			logger -t pon-identity "ri identity set: SN=$PON_SN VSSN=$PON_VSSN(auto) MAC=$PON_MAC"
 			touch /etc/.pon-identity-defaults-applied
 		else
 			logger -t pon-identity "ri write failed; keeping factory identity"
@@ -164,19 +158,27 @@ if [ ! -f /etc/.pon-identity-defaults-applied ]; then
 	fi
 fi
 
-# 2) UCI：SN 与 LOID（Airoha PonWrt 用 /etc/config/pon）
-uci -q get xpon.line0 >/dev/null 2>&1 || uci -q set xpon.line0=xpon
-uci -q set xpon.line0.device='pon0'
-uci -q set xpon.line0.serial_number='$PON_SN'
+# 2) UCI：SN 与 LOID
+#    配置文件是 /etc/config/pon（airoha-ponctl 装 pon.config 到该路径），
+#    段名分别是 line0 (xpon) / line0_omci (omci) / line0_oam (oam)。
+#    ⚠ 必须写 pon.<段>，不能写 xpon./omci./oam. —— 后者会被当成独立配置文件，
+#      commit pon 时丢弃，导致 UCI 里 SN/LOID/vendor 全空（历史遗留 bug 已修）。
+uci -q get pon.line0 >/dev/null 2>&1 || uci -q set pon.line0=xpon
+uci -q set pon.line0.device='pon0'
+uci -q set pon.line0.serial_number='$PON_SN'
 
-uci -q get omci.line0_omci >/dev/null 2>&1 || uci -q set omci.line0_omci=omci
-uci -q set omci.line0_omci.loid='$PON_LOID'
+uci -q get pon.line0_omci >/dev/null 2>&1 || uci -q set pon.line0_omci=omci
+uci -q set pon.line0_omci.loid='$PON_LOID'
+# vendor_id：OMCI 厂商码（4 字符），与 SN 前 4 位一致；oam 侧同步一份
+uci -q set pon.line0_omci.vendor_id='$PON_VENDOR_ID'
+uci -q get pon.line0_oam >/dev/null 2>&1 || uci -q set pon.line0_oam=oam
+uci -q set pon.line0_oam.vendor_id='$PON_VENDOR_ID'
 
 uci -q commit pon
 exit 0
 UCEOF
 chmod +x files/etc/uci-defaults/98-pon-identity
-echo "✅ uci-defaults PON 身份脚本已写入 (SN=$PON_SN MAC=$PON_MAC LOID=$PON_LOID)"
+echo "✅ uci-defaults PON 身份脚本已写入 (SN=$PON_SN VSSN=$PON_VSSN MAC=$PON_MAC VENDOR=$PON_VENDOR_ID LOID=$PON_LOID)"
 
 # 3. 亚洲时区数据库（LuCI 显示与时区切换需要）
 if [ -f .config ]; then

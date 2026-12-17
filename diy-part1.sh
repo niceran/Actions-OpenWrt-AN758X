@@ -33,6 +33,7 @@ ADD_TAILSCALE=true     # luci-app-tailscale（本体只用 feeds 的 tailscale�
 ADD_OPENLIST=true      # luci-app-openlist2（alist/openlist 挂载）
 ADD_FASTNET=true       # fastnet + luci-app-fastnet（kiddin9/op-packages，预编译 arm64 运行时）
 ADD_7DOLLAR=false      # luci-theme-7dollar 已移除（ucode dynlink=luci.7dollar 编译失败，默认主题用 vantage）
+ADD_FRP=true           # FRP 内网穿透：frpc 本体 + luci-app-frpc 前端均来自 immortalwrt feeds（无需 clone，见下方 feeds 校验）
 ADD_VANTAGE=true       # luci-theme-vantage（Makefile 在子目录，默认主题由 diy-part2.sh 设置）
 ADD_VANTAGE_DASH=true  # luci-app-vantage：Vantage 自带 live dashboard（登录后落地页 admin/dashboard）；依赖走 LUCI_DEPENDS 自动解析
 ADD_SMARTDNS=true      # luci-app-smartdns（本体只用 feeds 的 smartdns）
@@ -477,6 +478,30 @@ else
   echo "::warning::未找到 $RUST_MK，跳过 rust LLVM 补丁（若启用 rust 包仍会 404）"
 fi
 
+# --- FRP 内网穿透（frpc 客户端）feeds 完整性校验 ---
+# 本体来自 feeds/packages/net/frp（immortalwrt 自带 frp 0.72.x，提供 frpc/frps），
+# 前端来自 feeds/luci/applications/luci-app-frpc。两者都不 clone，直接吃 feeds。
+# feeds 缺包时 defconfig 会静默把 .config 里的 =y 剔掉 → 固件里悄悄少了 frp，
+# 所以这里提前校验包定义是否在，并确认符号能被索引到。
+if [ "$ADD_FRP" = "true" ]; then
+  FRP_FEED_MK="feeds/packages/net/frp/Makefile"
+  FRP_LUCI_MK="feeds/luci/applications/luci-app-frpc/Makefile"
+  FRP_FEED_OK=1
+  [ -f "$FRP_FEED_MK" ] || { echo "::error::未找到 $FRP_FEED_MK（frpc/frps 本体），config 里的 CONFIG_PACKAGE_frpc=y 会被剔除"; FRP_FEED_OK=0; }
+  [ -f "$FRP_LUCI_MK" ] || { echo "::error::未找到 $FRP_LUCI_MK（frp LuCI 前端），config 里的 =y 会被剔除"; FRP_FEED_OK=0; }
+  if [ "$FRP_FEED_OK" -eq 1 ]; then
+    echo "✅ FRP feeds 包定义就位：$(grep -m1 '^PKG_VERSION' "$FRP_FEED_MK" 2>/dev/null)"
+    # workflow 已执行 feeds install -a，符号链接应就位；只做提示不强行补装，
+    # 否则易与 install -a 竞态。缺链接时 HARD_MISS 校验会兜底报错。
+    for lnk in package/feeds/packages/frpc package/feeds/luci/luci-app-frpc; do
+      [ -e "$lnk" ] || echo "::warning::FRP feeds 符号链接缺失: $lnk（确认已 feeds install -a）"
+    done
+  else
+    echo "::error::FRP feeds 不完整，请确认 feeds.conf.default 含 immortalwrt 的 packages/luci 源"
+    exit 1
+  fi
+fi
+
 # --- 7Dollar 主题已移除 ---
 # luci-theme-7dollar 的 ucode 模板依赖 luci.7dollar，编译期反复报
 #   "Unable to resolve path for module 'luci.7dollar'" 并中断 world 构建。
@@ -748,6 +773,8 @@ if [ -n "$(ls -A "$PKG_DIR" 2>/dev/null)" ]; then
   [ "$ADD_TAILSCALE" = "true" ] && REQUIRED="$REQUIRED luci-app-tailscale"
   [ "$ADD_OPENLIST"  = "true" ] && REQUIRED="$REQUIRED luci-app-openlist2"
   [ "$ADD_FASTNET"   = "true" ] && REQUIRED="$REQUIRED fastnet luci-app-fastnet luci-lib-linkeaseauth linkease-app-entry"
+  # FRP 本体/前端来自 feeds，扫的是 package/ 树，符号同样应出现在 tmp/.packageinfo
+  [ "$ADD_FRP"       = "true" ] && REQUIRED="$REQUIRED frpc luci-app-frpc"
   [ "$ADD_SMARTDNS"  = "true" ] && REQUIRED="$REQUIRED luci-app-smartdns"
   [ "$ADD_EASYTIER"  = "true" ] && REQUIRED="$REQUIRED luci-app-easytier"
   [ "$ADD_POWEROFF"  = "true" ] && REQUIRED="$REQUIRED luci-app-poweroffdevice"
