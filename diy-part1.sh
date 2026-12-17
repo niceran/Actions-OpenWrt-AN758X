@@ -272,10 +272,22 @@ fi
 # --- Airoha SoC 状态页（NPU 卸载 / CPU 频率 / Frame Engine / PPE 流表）---
 # 目录名决定包名（luci.mk: PKG_NAME ?= $(notdir ${CURDIR})），必须是
 # luci-app-airoha-npu，否则 config 里的 CONFIG_PACKAGE_ 符号对不上。
-# 源 Enceka/luci-app-airoha-npu v1.4.0（独立维护，自带 zh_Hans / es 翻译，
-# po 主名已是 airoha-npu.po；根目录直接是包结构，无「根目录+同名子目录」坏结构）。
+# 源 Enceka/luci-app-airoha-npu（默认分支 main，v1.4.0；独立维护，自带 zh_Hans / es
+# 翻译，po 主名已是 airoha-npu.po；根目录直接是包结构，无「根目录+同名子目录」坏结构）。
+# ⚠ rayniel/ponwrt 的 recore 分支自带 npu_suite feed（rayniel/luci-app-airoha-npu;remix，
+#   包在 feeds/npu_suite/luci-app-airoha-npu 子目录），与我们要用的 Enceka 版同名。
+#   feeds install -a 会把它装进 package/feeds/npu_suite/，造成两个同名 Package 索引冲突。
+#   这里用 Enceka 版，先摘掉 recore feed 的同名包（master 源无此 feed，rm -rf 无害）。
 if [ "$ADD_AIROHA_NPU" = "true" ]; then
- if ! clone https://github.com/Enceka/luci-app-airoha-npu "$PKG_DIR/luci-app-airoha-npu" feature/qdma-cma-pool; then
+ for feed_lnk in package/feeds/npu_suite/luci-app-airoha-npu \
+                 package/feeds/npu_suite/luci-i18n-airoha-npu-zh-cn; do
+   if [ -e "$feed_lnk" ] || [ -L "$feed_lnk" ]; then
+     rm -rf "$feed_lnk"
+     echo "✅ 已屏蔽 recore npu_suite 同名包: $feed_lnk（改用 Enceka 版）"
+   fi
+ done
+ # 不带分支参数 = clone 默认分支 main
+ if ! clone https://github.com/Enceka/luci-app-airoha-npu "$PKG_DIR/luci-app-airoha-npu"; then
  echo "::error::luci-app-airoha-npu 拉取失败，后续 defconfig 会静默剔除该包"
  exit 1
  fi

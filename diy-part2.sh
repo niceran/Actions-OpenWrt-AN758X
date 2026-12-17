@@ -16,6 +16,7 @@ echo "=========================================="
 # LAN IP 与 LuCI 默认主题（编译期常量，写进 config_generate 与 uci-defaults）
 LAN_IP="${LAN_IP:-192.168.100.1}"
 DEFAULT_THEME="${DEFAULT_THEME:-/luci-static/vantage}"
+HOSTNAME_VALUE="${HOSTNAME_VALUE:-XG-040G-MF}"     # 默认主机名（ponwrt 默认是 ponwrt）
 
 # PON 身份与认证默认值（首启写进 ri 卷与 /etc/config/pon）
 # SN 必须是 4 位厂商码 + 8 位十六进制，共 12 位（nokia-ri-v1 / pon-ascii12）
@@ -41,7 +42,7 @@ FW_BUILD_TIME="${FW_BUILD_TIME:-}"
 FW_DESC_SUFFIX="${FW_DESC_SUFFIX:-}"
 
 echo "配置：5G country=$WIFI_5G_COUNTRY channel=$WIFI_5G_CHANNEL htmode=$WIFI_5G_HTMODE fallback=$WIFI_5G_FALLBACK"
-echo "配置：LAN_IP=$LAN_IP  DEFAULT_THEME=$DEFAULT_THEME"
+echo "配置：LAN_IP=$LAN_IP  DEFAULT_THEME=$DEFAULT_THEME  HOSTNAME=$HOSTNAME_VALUE"
 echo "配置：PON_SN=$PON_SN  VSSN=$PON_VSSN(自动)  PON_MAC=$PON_MAC  VENDOR=$PON_VENDOR_ID  LOID=$PON_LOID  LAN_MAC=$LAN_MAC"
 echo "配置：FW_AUTHOR=$FW_AUTHOR"
 
@@ -53,6 +54,12 @@ if [ -f "$CFG" ]; then
   sed -i "s/option timezone.*/option timezone 'CST-8'/" "$CFG"
   sed -i "s/option zonename.*/option zonename 'Asia\/Shanghai'/" "$CFG"
   echo "✅ config_generate 默认时区 -> CST-8 / Asia/Shanghai"
+  # 默认主机名 ponwrt -> XG-040G-MF。兼容两种语法：
+  #   旧模板 option hostname 'ponwrt'
+  #   ponwrt 新模板 set system.@system[-1].hostname='ponwrt'
+  sed -i "s/option hostname '[^']*'/option hostname '$HOSTNAME_VALUE'/" "$CFG"
+  sed -i "s/\.hostname='[^']*'/.hostname='$HOSTNAME_VALUE'/g" "$CFG"
+  echo "✅ config_generate 默认主机名 -> $HOSTNAME_VALUE"
   # 编译期改 config_generate 的 LAN 默认地址（immortalwrt/openwrt 模板里通常是
   # 192.168.1.1，ponwrt 若改过则一并覆盖成目标地址）
   sed -i "s/192\.168\.[0-9]\+\.1/${LAN_IP}/g" "$CFG"
@@ -74,6 +81,18 @@ exit 0
 EOF
 chmod +x files/etc/uci-defaults/99-timezone-cn
 echo "✅ uci-defaults 时区脚本已写入"
+
+# 2a. 首启强制刷主机名（board.json 若带 hostname 会覆盖 config_generate 默认值，
+#     故运行期再兜底一层；保留配置升级也生效）
+mkdir -p files/etc/uci-defaults
+cat > files/etc/uci-defaults/99b-hostname <<HNAMEOF
+#!/bin/sh
+uci -q set system.@system[0].hostname='$HOSTNAME_VALUE'
+uci -q commit system
+exit 0
+HNAMEOF
+chmod +x files/etc/uci-defaults/99b-hostname
+echo "✅ uci-defaults 主机名脚本已写入 ($HOSTNAME_VALUE)"
 
 # 2b. 首启强制刷 LAN IP 与 LuCI 默认主题
 #     编译期已改 config_generate，这里再兜底一层：保留配置升级 / 首次开机
