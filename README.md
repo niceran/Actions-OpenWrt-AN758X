@@ -1,7 +1,8 @@
 # PonWrt CI — Airoha AN758x PON 云编译
 
 自用仓库。基于 [P3TERX/Actions-OpenWrt](https://github.com/P3TERX/Actions-OpenWrt) 模板重构，用 GitHub Actions 编译 Airoha **AN7581 / AN7583** PON 光猫固件。源码可选 `pbs05/ponwrt` 或 `qwe-qaq/ponwrt`（分支 `master`），带机型选择、滚动构建缓存、FTTR 下行控制面、固件发布。
-
+https://github.com/niceran/OpenWrt-XG-040G-MF/blob/main/%E5%B1%8F%E5%B9%95%E6%88%AA%E5%9B%BE%202026-12-19%20000120.png
+https://github.com/niceran/OpenWrt-XG-040G-MF/blob/main/%E5%B1%8F%E5%B9%95%E6%88%AA%E5%9B%BE%202026-12-19%20000215.png
 ## 目录
 
 - [仓库结构](#仓库结构)
